@@ -1,0 +1,54 @@
+[tool.poetry]
+name = "票智汇"
+version = "1.0.0"
+description = "基于PyMuPDF的发票OCR识别系统"
+authors = ["Your Name <your.email@example.com>"]
+readme = "README.md"
+license = "MIT"
+packages = [{include = "src"}]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+pymupdf = "1.26.7"
+pandas = "2.2.0"
+openpyxl = "3.1.2"
+pydantic-settings = "2.1.0"
+python-dotenv = "1.0.0"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^7.4.0"
+pytest-cov = "^4.1.0"
+black = "^23.0.0"
+ruff = "^0.1.0"
+mypy = "^1.0.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.black]
+line-length = 88
+target-version = ['py312']
+include = '\.pyi?$'
+exclude = '''
+(venv|env|build|dist|__pycache__|\.git|\.tox|\.venv|
+.*\.egg-info|fapiao|Fapiao|debug|outputs|cache)
+'''
+
+[tool.ruff]
+select = ["E", "F", "W"]
+line-length = 88
+exclude = ["venv", "env", "build", "dist", "__pycache__", ".git", ".tox", ".venv", "*.egg-info", "fapiao", "Fapiao", "debug", "outputs", "cache"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = true
+warn_unreachable = true
+exclude = ["venv", "env", "build", "dist", "__pycache__", ".git", ".tox", ".venv", "*.egg-info", "fapiao", "Fapiao", "debug", "outputs", "cache"]
