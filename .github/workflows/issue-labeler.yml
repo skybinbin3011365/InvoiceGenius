@@ -1,0 +1,16 @@
+﻿name: Issue Labeler
+
+on:
+  issues:
+    types: [opened, edited]
+
+jobs:
+  labeler:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Label issues
+      uses: andymckay/labeler@master
+      with:
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+        add-labels: 'needs-triage'
+        ignore-if-assigned: true
