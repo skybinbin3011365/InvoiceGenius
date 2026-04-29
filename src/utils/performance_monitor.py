@@ -30,31 +30,38 @@ class PerformanceMonitor:
         @wraps(func)
         def wrapper(*args, **kwargs):
             start_time = time.time()
+            success = False
             try:
                 result = func(*args, **kwargs)
+                success = True
                 return result
             finally:
                 end_time = time.time()
                 execution_time = end_time - start_time
                 func_name = func.__qualname__
 
-                # 记录性能数据
+                # 记录性能数据（成功/失败分开统计，避免异常耗时污染正常指标）
                 if func_name not in self._metrics:
                     self._metrics[func_name] = {
                         "count": 0,
+                        "error_count": 0,
                         "total_time": 0,
                         "min_time": float("inf"),
                         "max_time": 0,
                     }
 
                 metric = self._metrics[func_name]
-                metric["count"] += 1
-                metric["total_time"] += execution_time
-                metric["min_time"] = min(metric["min_time"], execution_time)
-                metric["max_time"] = max(metric["max_time"], execution_time)
+                if success:
+                    metric["count"] += 1
+                    metric["total_time"] += execution_time
+                    metric["min_time"] = min(metric["min_time"], execution_time)
+                    metric["max_time"] = max(metric["max_time"], execution_time)
+                else:
+                    metric["error_count"] += 1
 
                 # 记录日志
-                logger.info(f"函数 {func_name} 执行时间: {execution_time:.4f} 秒")
+                status = "成功" if success else "失败"
+                logger.info(f"函数 {func_name} 执行时间: {execution_time:.4f} 秒 [{status}]")
 
         return wrapper
 
@@ -75,11 +82,13 @@ class PerformanceMonitor:
         """打印性能指标"""
         logger.info("===== 性能指标报告 =====")
         for func_name, metric in self._metrics.items():
-            if metric["count"] > 0:
-                avg_time = metric["total_time"] / metric["count"]
-                logger.info(f"函数: {func_name}")
-                logger.info(f"  执行次数: {metric['count']}")
-                logger.info(f"  总执行时间: {metric['total_time']:.4f} 秒")
+            count = metric.get("count", 0)
+            error_count = metric.get("error_count", 0)
+            logger.info(f"函数: {func_name}")
+            logger.info(f"  成功次数: {count}  失败次数: {error_count}")
+            if count > 0:
+                avg_time = metric["total_time"] / count
+                logger.info(f"  总执行时间(成功): {metric['total_time']:.4f} 秒")
                 logger.info(f"  平均执行时间: {avg_time:.4f} 秒")
                 logger.info(f"  最小执行时间: {metric['min_time']:.4f} 秒")
                 logger.info(f"  最大执行时间: {metric['max_time']:.4f} 秒")

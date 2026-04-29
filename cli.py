@@ -37,9 +37,9 @@ def process_single_pdf(pdf_path: str, threshold: int = 2) -> dict:
     )
     invoice_extractor = InvoiceExtractor()
 
-    # 提取文本块
-    text_blocks = pdf_extractor.extract_text_blocks(pdf_path)
-    logger.info(f"提取到 {len(text_blocks)} 个文本块")
+    # 提取文本块（返回 4 元组：text_blocks, original_count, filtered_count, retry_count）
+    text_blocks, orig_count, filtered_count, retry_count = pdf_extractor.extract_text_blocks(pdf_path)
+    logger.info(f"提取到 {len(text_blocks)} 个文本块（原始={orig_count}，过滤后={filtered_count}，重试={retry_count}）")
 
     # 计算表格单元格数量
     table_cell_count = sum(1 for block in text_blocks if block.get('type') == 'table_cell')

@@ -13,7 +13,7 @@ ico_path = "InvoiceGenius.ico"
 
 if os.path.exists(png_path):
     print("找到了InvoiceGenius.png文件")
-    
+
     # 转换为ICO格式
     try:
         img = Image.open(png_path)
@@ -30,7 +30,15 @@ else:
 print("开始打包应用...")
 
 if ico_path:
-    cmd = ["pyinstaller", "--name", "InvoiceGenius", "--onedir", "--windowed", f"--icon={ico_path}", "run.py"]
+    cmd = [
+        "pyinstaller",
+        "--name",
+        "InvoiceGenius",
+        "--onedir",
+        "--windowed",
+        f"--icon={ico_path}",
+        "run.py",
+    ]
 else:
     cmd = ["pyinstaller", "--name", "InvoiceGenius", "--onedir", "--windowed", "run.py"]
 
@@ -38,11 +46,12 @@ result = subprocess.run(cmd, capture_output=True, text=True)
 
 if result.returncode == 0:
     print("打包完成！可执行文件位于 dist/InvoiceGenius/ 目录")
-    
+
     # 复制软件使用说明到输出目录
     dist_dir = "dist/InvoiceGenius"
     if os.path.exists(dist_dir):
         import shutil
+
         if os.path.exists("软件使用说明.md"):
             shutil.copy("软件使用说明.md", dist_dir)
             print("已复制软件使用说明到输出目录")

@@ -3,15 +3,19 @@ import logging
 from typing import Dict, List, Any, Optional, Tuple
 
 from src.core.interfaces.invoice_extractor import IInvoiceExtractor
+from src.core.qrcode.qr_extractor import QRCodeExtractor
+from src.core.invoice.railway_ticket_extractor import RailwayTicketExtractor
 
 logger = logging.getLogger(__name__)
 
 
 class InvoiceExtractor(IInvoiceExtractor):
-    """发票关键字段提取器"""
+    """发票关键字段提取器（集成二维码识别和铁路客票）"""
 
     # 预编译正则表达式（性能优化）
-    _RE_INVOICE_TYPE = re.compile(r"(电子发票|增值税发票|通用机打发票|定额发票).*?发票[\)\s]*")
+    _RE_INVOICE_TYPE = re.compile(
+        r"(电子发票 | 增值税发票 | 通用机打发票 | 定额发票).*?发票 [\)\s]*"
+    )
     _RE_INVOICE_CODE = re.compile(r"发票代码[:：]?\s*([0-9]{10,12})")
     _RE_INVOICE_NUMBER = re.compile(r"发票号码[:：]?\s*([0-9]{8,20})")
     _RE_CODE_AND_NUMBER = re.compile(r"发票代码[:：]?\s*[0-9]{10,12}[^\d]*([0-9]{8,20})")
@@ -23,16 +27,20 @@ class InvoiceExtractor(IInvoiceExtractor):
         re.compile(r"(\d{4}-\d{2}-\d{2})"),
         re.compile(r"(\d{4}/\d{2}/\d{2})"),
     ]
-    _RE_TAX_ID = re.compile(r"(?:纳税人识别号|统一社会信用代码)[:：]\s*([A-Z0-9]{15,20})")
+    _RE_TAX_ID = re.compile(r"(?:纳税人识别号 | 统一社会信用代码)[:：]\s*([A-Z0-9]{15,20})")
     _RE_STAR_PATTERN = re.compile(r"\*[^*]+\*[^0-9]+?(?=\s+\d)")
     _RE_SERVICE_PATTERN = re.compile(r"([^\d]+?)(?=\s+\d+\s*%?\s*\d+\.\d+)")
     _RE_AMOUNTS = re.compile(r"(\d+\.\d{2})\s+([\d.]+%)\s+(\d+\.\d{2})")
-    _RE_TOTAL_AMOUNT = re.compile(r"(?:价税合计|合计)[:：]?\s*[¥￥]?\s*([0-9,]+\.\d{2})")
-    _RE_UPPERCASE_AMOUNT = re.compile(r"(壹|贰|叁|肆|伍|陆|柒|捌|玖|拾|佰|仟|万|亿|零|圆|元|角|分|整)+")
-    _RE_REMARK = re.compile(r"备注[:：]\s*(.+?)(?=\s*(?:购买方|销售方|合计|$))")
+    _RE_TOTAL_AMOUNT = re.compile(r"(?:价税合计 | 合计)[:：]?\s*[¥￥]?\s*([0-9,]+\.\d{2})")
+    _RE_UPPERCASE_AMOUNT = re.compile(
+        r"(壹 | 贰 | 叁 | 肆 | 伍 | 陆 | 柒 | 捌 | 玖 | 拾 | 佰 | 仟 | 万 | 亿 | 零 | 圆 | 元 | 角 | 分 | 整)+"
+    )
+    _RE_REMARK = re.compile(r"备注[:：]\s*(.+?)(?=\s*(?:购买方 | 销售方 | 合计|$))")
 
     def __init__(self):
-        pass  # result_dict 已改为局部变量，每次调用 _init_result_dict() 创建
+        """初始化发票提取器"""
+        self.qr_extractor = QRCodeExtractor()  # 二维码提取器
+        self.railway_extractor = RailwayTicketExtractor()  # 铁路客票提取器
 
     def _safe_extract(
         self,
@@ -41,7 +49,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         key: str,
         pattern: re.Pattern,
         log_msg: str,
-        group: int = 1
+        group: int = 1,
     ) -> bool:
         """通用的安全提取方法（减少重复代码）
 
@@ -71,7 +79,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         result: Dict[str, Optional[str]],
         key: str,
         patterns: List[re.Pattern],
-        log_msg_prefix: str
+        log_msg_prefix: str,
     ) -> bool:
         """尝试多个正则表达式模式（减少重复代码）
 
@@ -116,12 +124,13 @@ class InvoiceExtractor(IInvoiceExtractor):
         }
 
     def extract_key_fields_from_blocks(
-        self, text_blocks: List[Dict[str, Any]]
+        self, text_blocks: List[Dict[str, Any]], pdf_path: Optional[str] = None
     ) -> Dict[str, Optional[str]]:
         """从文本块中提取关键字段
 
         Args:
             text_blocks: 文本块列表
+            pdf_path: PDF 文件路径（可选，用于二维码识别）
 
         Returns:
             提取的关键字段字典
@@ -129,16 +138,91 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 重置结果字典
         result = self._init_result_dict()
 
-        # 1. 合并所有文本块
-        concatenated_text = ' '.join([block.get('text', '') for block in text_blocks])
+        # 1. 检测是否为铁路电子客票
+        if self.railway_extractor.is_railway_ticket(text_blocks):
+            logger.info("检测到铁路电子客票，使用专用提取器")
 
-        # 2. 提取关键字段（从合并文本开始）
+            # 提取二维码信息（如果有 PDF 路径）
+            qr_data = {}
+            if pdf_path:
+                qr_data = self.qr_extractor.extract_to_dict(pdf_path)
+
+            # 使用铁路客票提取器
+            railway_result = self.railway_extractor.extract_from_blocks(
+                text_blocks, qr_data if qr_data else None
+            )
+
+            # 合并结果
+            result.update(railway_result)
+            return result
+
+        # 2. 优先从二维码提取（如果不是铁路客票）
+        if pdf_path:
+            self._extract_from_qrcode(pdf_path, result)
+
+        # 3. 合并所有文本块
+        concatenated_text = " ".join([block.get("text", "") for block in text_blocks])
+
+        # 4. 提取关键字段（从合并文本开始）
         self._extract_from_concatenated_text(concatenated_text, result)
 
-        # 3. 从表格单元格中提取（如果合并文本中没有提取到）
+        # 5. 从表格单元格中提取（如果合并文本中没有提取到）
         self._extract_from_table_cells(text_blocks, result)
 
         return result
+
+    def _extract_from_qrcode(self, pdf_path: str, result: Dict[str, Optional[str]]) -> None:
+        """从 PDF 发票的二维码中提取信息（优先级最高）
+
+        提取策略：
+        - 发票号码：优先使用二维码提取
+        - 价税合计：优先使用二维码提取（对应金额字段）
+        - 开票日期：优先使用二维码提取
+
+        Args:
+            pdf_path: PDF 文件路径
+            result: 结果字典
+        """
+        try:
+            # 提取二维码信息
+            qr_data = self.qr_extractor.extract_to_dict(pdf_path)
+
+            if not qr_data:
+                logger.info(f"未在 PDF 中检测到二维码：{pdf_path}")
+                return
+
+            logger.info(f"从二维码提取到数据：{qr_data.get('data', '')[:50]}...")
+
+            # 优先使用二维码提取的字段
+            # 1. 发票号码
+            if qr_data.get("invoice_number") and not result.get("发票号码"):
+                result["发票号码"] = qr_data["invoice_number"]
+                logger.info(f"从二维码提取到发票号码：{result['发票号码']}")
+
+            # 2. 价税合计（对应二维码中的金额）
+            if qr_data.get("amount") and not result.get("价税合计"):
+                result["价税合计"] = qr_data["amount"]
+                logger.info(f"从二维码提取到价税合计：{result['价税合计']}")
+
+            # 3. 开票日期
+            if qr_data.get("date") and not result.get("开票日期"):
+                # 格式化日期：将 20260424 转换为 2026-04-24
+                date_str = qr_data["date"]
+                if len(date_str) == 8 and date_str.isdigit():
+                    formatted_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
+                else:
+                    formatted_date = date_str
+
+                result["开票日期"] = formatted_date
+                logger.info(f"从二维码提取到开票日期：{result['开票日期']}")
+
+            # 4. 发票代码（如果二维码中有）
+            if qr_data.get("invoice_code") and not result.get("发票代码"):
+                result["发票代码"] = qr_data["invoice_code"]
+                logger.info(f"从二维码提取到发票代码：{result['发票代码']}")
+
+        except Exception as e:
+            logger.warning(f"从二维码提取失败：{e}")
 
     def _extract_from_concatenated_text(
         self, concatenated_text: str, result: Dict[str, Optional[str]]
@@ -150,7 +234,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         必须从table_cell文本块中提取。
         """
         # 清理文本
-        cleaned_text = concatenated_text.replace('\n', ' ').replace('  ', ' ')
+        cleaned_text = concatenated_text.replace("\n", " ").replace("  ", " ")
 
         # 1. 提取发票类型（必须从合并文本中提取）
         if not result["发票类型"]:
@@ -171,19 +255,17 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 注意：其他字段（购买方信息、销售方信息、项目名称、金额、税率、税额、价税合计等）
         # 必须从table_cell文本块中提取，不在合并文本中处理
 
-    def _extract_invoice_type(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_invoice_type(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取发票类型"""
         # 首先：正则匹配（处理 OCR 乱码如 电?发票/电⼦发票 → 电子发票）
-        normalized = text.replace('?', '子').replace('\u2f26', '子')
+        normalized = text.replace("?", "子").replace("\u2f26", "子")
         match = self._RE_INVOICE_TYPE.search(normalized)
         if match:
             result["发票类型"] = match.group(0)
             logger.info(f"从文本提取到发票类型(正则): {result['发票类型']}")
             return
 
-        # 备选：使用预定义的发票类型列表进行精确匹配
+        # 备选：使用预定义的发票类型列表进行精确匹配（优先匹配更具体的类型）
         invoice_types = [
             "电子发票(铁路电子客票)",
             "电子发票(普通发票)",
@@ -193,68 +275,61 @@ class InvoiceExtractor(IInvoiceExtractor):
             "增值税专用发票",
             "通用机打发票",
             "定额发票",
-            # 新版全电发票（各省前缀）
-            "上海增值税电子普通发票",
-            "黑龙江增值税电子普通发票",
-            "北京增值税电子普通发票",
-            "浙江增值税电子普通发票",
-            "江苏增值税电子普通发票",
-            "河南增值税电子普通发票",
-            "辽宁增值税电子普通发票",
-            "广东增值税电子普通发票",
-            "四川增值税电子普通发票",
-            "山东增值税电子普通发票",
-            "大连增值税电子普通发票",
         ]
 
         for invoice_type in invoice_types:
             if invoice_type in text:
                 result["发票类型"] = invoice_type
                 logger.info(f"从文本提取到发票类型(列表): {invoice_type}")
-                break
+                return
 
-    def _extract_invoice_code(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+        # 兜底：新版全电发票各省前缀，用通用正则一次覆盖所有省市/计划单列市
+        # 省级行政区汉字名称 2-4 个字 + "增值税电子普通发票"
+        provincial_match = re.search(r"[\u4e00-\u9fa5]{2,4}增值税电子普通发票", text)
+        if provincial_match:
+            result["发票类型"] = provincial_match.group(0)
+            logger.info(f"从文本提取到发票类型(省级正则): {result['发票类型']}")
+
+    def _extract_invoice_code(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取发票代码
 
         只有部分发票有发票代码，通常是10-12位数字
         """
         self._safe_extract(
-            text, result, "发票代码",
+            text,
+            result,
+            "发票代码",
             self._RE_INVOICE_CODE,
-            f"从合并文本提取到发票代码: {result.get('发票代码')}"
+            f"从合并文本提取到发票代码: {result.get('发票代码')}",
         )
 
-    def _extract_invoice_number(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_invoice_number(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取发票号码
 
         发票号码通常是8-20位数字
         """
         if self._safe_extract(
-            text, result, "发票号码",
+            text,
+            result,
+            "发票号码",
             self._RE_INVOICE_NUMBER,
-            f"从合并文本提取到发票号码: {result.get('发票号码')}"
+            f"从合并文本提取到发票号码: {result.get('发票号码')}",
         ):
             return
 
         # 备选：无标签的发票号码（在"发票代码"后面的数字）
         self._safe_extract(
-            text, result, "发票号码",
+            text,
+            result,
+            "发票号码",
             self._RE_CODE_AND_NUMBER,
-            f"从合并文本提取到发票号码: {result.get('发票号码')}"
+            f"从合并文本提取到发票号码: {result.get('发票号码')}",
         )
 
-    def _extract_invoice_date(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_invoice_date(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取开票日期"""
         self._try_extract_patterns(
-            text, result, "开票日期",
-            self._RE_DATE_PATTERNS,
-            "从文本提取到开票日期"
+            text, result, "开票日期", self._RE_DATE_PATTERNS, "从文本提取到开票日期"
         )
 
     def _extract_party_info(
@@ -273,14 +348,16 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 1. 提取名称
         if not result[name_key]:
             # 模式1：XX方名称:XXX
-            name_pattern = rf"{party_type}名称[:：]\s*([^\s]+?)(?=\s*(?:纳税人识别号|统一社会信用代码|$))"
+            name_pattern = (
+                rf"{party_type}名称[:：]\s*([^\s]+?)(?=\s*(?:纳税人识别号|统一社会信用代码|$))"
+            )
             match = re.search(name_pattern, text)
             if match:
                 result[name_key] = match.group(1)
                 logger.info(f"从文本提取到{party_type}名称: {result[name_key]}")
             else:
                 # 模式2：X X 方:XXX（支持空格分隔）
-                party_chars = ''.join(party_type)
+                party_chars = "".join(party_type)
                 name_pattern2 = rf"{party_chars[0]}.*{party_chars[1]}.*{party_chars[2]}[:：]\s*([^\s]+?)(?=\s*(?:纳税人识别号|统一社会信用代码|$))"
                 match2 = re.search(name_pattern2, text)
                 if match2:
@@ -289,26 +366,22 @@ class InvoiceExtractor(IInvoiceExtractor):
 
         # 2. 提取税号
         self._safe_extract(
-            text, result, tax_id_key,
+            text,
+            result,
+            tax_id_key,
             self._RE_TAX_ID,
-            f"从文本提取到{party_type}税号: {result.get(tax_id_key)}"
+            f"从文本提取到{party_type}税号: {result.get(tax_id_key)}",
         )
 
-    def _extract_buyer_info(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_buyer_info(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取购买方信息"""
         self._extract_party_info(text, result, "购买方")
 
-    def _extract_seller_info(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_seller_info(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取销售方信息"""
         self._extract_party_info(text, result, "销售方")
 
-    def _extract_project_name(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_project_name(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取项目名称"""
         if result.get("项目名称"):
             return
@@ -324,9 +397,7 @@ class InvoiceExtractor(IInvoiceExtractor):
             result["项目名称"] = match2.group(1).strip()
             logger.info(f"从文本提取到项目名称: {result['项目名称']}")
 
-    def _extract_amounts(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_amounts(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取金额、税率、税额"""
         if result.get("金额") and result.get("税率") and result.get("税额"):
             return
@@ -335,17 +406,19 @@ class InvoiceExtractor(IInvoiceExtractor):
             result["金额"] = match.group(1)
             result["税率"] = match.group(2)
             result["税额"] = match.group(3)
-            logger.info(f"从文本提取到金额: {result['金额']}, 税率: {result['税率']}, 税额: {result['税额']}")
+            logger.info(
+                f"从文本提取到金额: {result['金额']}, 税率: {result['税率']}, 税额: {result['税额']}"
+            )
 
-    def _extract_total_amount(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_total_amount(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取价税合计"""
         # 提取小写
         self._safe_extract(
-            text, result, "价税合计",
+            text,
+            result,
+            "价税合计",
             self._RE_TOTAL_AMOUNT,
-            f"从文本提取到价税合计: {result.get('价税合计')}"
+            f"从文本提取到价税合计: {result.get('价税合计')}",
         )
         # 提取大写
         if result.get("价税合计大写"):
@@ -355,19 +428,13 @@ class InvoiceExtractor(IInvoiceExtractor):
             result["价税合计大写"] = match2.group(0)
             logger.info(f"从文本提取到价税合计大写: {result['价税合计大写']}")
 
-    def _extract_remark(
-        self, text: str, result: Dict[str, Optional[str]]
-    ) -> None:
+    def _extract_remark(self, text: str, result: Dict[str, Optional[str]]) -> None:
         """提取备注"""
         self._safe_extract(
-            text, result, "备注",
-            self._RE_REMARK,
-            f"从文本提取到备注: {result.get('备注')}"
+            text, result, "备注", self._RE_REMARK, f"从文本提取到备注: {result.get('备注')}"
         )
 
-    def extract_invoice_type_from_blocks(
-        self, text_blocks: List[Dict[str, Any]]
-    ) -> Optional[str]:
+    def extract_invoice_type_from_blocks(self, text_blocks: List[Dict[str, Any]]) -> Optional[str]:
         """从文本块中动态提取发票类型（不依赖预定义列表）
 
         通过正则表达式从文本内容中匹配发票类型模式，动态识别各种发票类型。
@@ -379,11 +446,13 @@ class InvoiceExtractor(IInvoiceExtractor):
             发票类型字符串，如果未找到则返回None
         """
         # 合并所有文本
-        concatenated_text = ' '.join([block.get('text', '') for block in text_blocks])
-        cleaned_text = concatenated_text.replace('\n', ' ').replace('  ', ' ')
+        concatenated_text = " ".join([block.get("text", "") for block in text_blocks])
+        cleaned_text = concatenated_text.replace("\n", " ").replace("  ", " ")
 
         # 从文本中动态匹配发票类型（不限制具体类型）
-        invoice_type_pattern = r"(?:^|[^\u4e00-\u9fa5])([^\s不满\d]{2,10}?发票(?:[（(][^）)]+[)）])?)"
+        invoice_type_pattern = (
+            r"(?:^|[^\u4e00-\u9fa5])([^\s不满\d]{2,10}?发票(?:[（(][^）)]+[)）])?)"
+        )
         match = re.search(invoice_type_pattern, cleaned_text)
         if match:
             invoice_type = match.group(1)
@@ -432,7 +501,9 @@ class InvoiceExtractor(IInvoiceExtractor):
 
         # 判断是否为旧版多列格式：有 2F/2H 单元格说明项目行被拆分为多列
         if has_2f or has_2h:
-            logger.info(f"检测到旧版多列布局 (cell_count={cell_count}, has_2F={has_2f}, has_2H={has_2h})")
+            logger.info(
+                f"检测到旧版多列布局 (cell_count={cell_count}, has_2F={has_2f}, has_2H={has_2h})"
+            )
             return "multi_column"
 
         # 判断是否为多行价税合计：2A 单列但价税合计跨多列
@@ -467,14 +538,14 @@ class InvoiceExtractor(IInvoiceExtractor):
 
         for row, cols in sorted(cell_dict.items()):
             for col, cell in sorted(cols.items()):
-                cleaned_text = cell.get("text", "").replace('\n', ' ').replace('  ', ' ')
+                cleaned_text = cell.get("text", "").replace("\n", " ").replace("  ", " ")
                 if not re.search(pattern, cleaned_text):
                     continue
 
                 # 优先：同行右侧相邻单元格
                 right_cell = cols.get(col + 1)
                 if right_cell:
-                    right_text = right_cell.get("text", "").replace('\n', ' ').replace('  ', ' ')
+                    right_text = right_cell.get("text", "").replace("\n", " ").replace("  ", " ")
                     self._parse_party_text(right_text, result, party_type)
                     if result[name_key] and result[tax_id_key]:
                         return
@@ -485,7 +556,7 @@ class InvoiceExtractor(IInvoiceExtractor):
                         continue
                     next_cols = cell_dict[next_row]
                     for next_col, next_cell in sorted(next_cols.items()):
-                        next_text = next_cell.get("text", "").replace('\n', ' ').replace('  ', ' ')
+                        next_text = next_cell.get("text", "").replace("\n", " ").replace("  ", " ")
                         if f"{party_type}名称" not in next_text and "名称" not in next_text:
                             continue
                         self._parse_party_text(next_text, result, party_type)
@@ -497,7 +568,7 @@ class InvoiceExtractor(IInvoiceExtractor):
                     all_right_text = ""
                     for rc in sorted(cols.keys()):
                         if rc > col:
-                            all_right_text += " " + cols[rc].get("text", "").replace('\n', ' ')
+                            all_right_text += " " + cols[rc].get("text", "").replace("\n", " ")
                     if all_right_text.strip():
                         self._parse_party_text(all_right_text, result, party_type)
                         if result[name_key]:
@@ -519,8 +590,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 提取名称
         if not result[name_key]:
             name_match = re.search(
-                r"名\s*称[:：]\s*(.+?)(?=(?:纳税人识别号|统一社会信用代码|$))",
-                text
+                r"名\s*称[:：]\s*(.+?)(?=(?:纳税人识别号|统一社会信用代码|$))", text
             )
             if name_match:
                 result[name_key] = name_match.group(1).strip()
@@ -530,7 +600,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         if not result[tax_id_key]:
             tax_id_match = re.search(
                 r"(?:统一社会信用代码|纳税人识别号)(?:/\s*(?:纳税人识别号|统一社会信用代码))?\s*[:：]\s*([A-Z0-9]{15,20})",
-                text
+                text,
             )
             if tax_id_match:
                 result[tax_id_key] = tax_id_match.group(1).strip()
@@ -564,46 +634,46 @@ class InvoiceExtractor(IInvoiceExtractor):
         if not re.search(r"\*[^*]+\*", text):
             return None
 
-        cleaned = text.replace('\n', ' ').replace('  ', ' ')
+        cleaned = text.replace("\n", " ").replace("  ", " ")
 
         # 跳过表头行：找到最后一个表头关键词"税 额"或"税额"后面的位置
         start_idx = 0
-        header_match = re.search(r'税\s*额\s+', cleaned)
+        header_match = re.search(r"税\s*额\s+", cleaned)
         if header_match:
             start_idx = header_match.end()
 
         # 找到第一个星号（项目名称起始）
-        star_idx = cleaned.find('*', start_idx)
+        star_idx = cleaned.find("*", start_idx)
         if star_idx == -1:
             return None
 
         # 截取到 "合 计" 之前
         segment = cleaned[star_idx:]
-        heji_idx = re.search(r'\s+合\s*计', segment)
+        heji_idx = re.search(r"\s+合\s*计", segment)
         if heji_idx:
-            segment = segment[:heji_idx.start()]
+            segment = segment[: heji_idx.start()]
 
         # 找到第一个 *xxx* 模式的结束（第二个星号的位置）
         # 例如 *汽油*95号... 中的第二个 *
-        first_star_end = segment.find('*', 1)  # 跳过第一个 *
+        first_star_end = segment.find("*", 1)  # 跳过第一个 *
         if first_star_end == -1:
             return None
 
         # 检查两个星号间是否包含空格
         star_content = segment[1:first_star_end]  # 两个星号之间的内容
-        has_space_between_stars = ' ' in star_content
+        has_space_between_stars = " " in star_content
 
         # 从 *xxx* 结束位置开始，根据星号间是否有空格决定截断策略
-        after_name = segment[first_star_end + 1:]
+        after_name = segment[first_star_end + 1 :]
 
         # 终止点 1：第二个 *xxx* 模式（多行明细第二行，如"*物流辅助服务*"）
-        second_star = re.search(r'\*', after_name)
-        
+        second_star = re.search(r"\*", after_name)
+
         # 高优先级截断：第二个*星号后面，连续文本出现"费"就截断，若没有"费"则出现"服务"就截断
         # 优先于其他所有截断逻辑
-        fee_pattern = re.search(r'费', after_name)
-        service_pattern = re.search(r'服务', after_name)
-        
+        fee_pattern = re.search(r"费", after_name)
+        service_pattern = re.search(r"服务", after_name)
+
         # 确定高优先级截断点
         high_priority_end_pos = len(after_name)
         if fee_pattern:
@@ -612,11 +682,11 @@ class InvoiceExtractor(IInvoiceExtractor):
         elif service_pattern:
             # 出现"服务"就截断（包含"服务"二字）
             high_priority_end_pos = service_pattern.start() + 2
-        
+
         # 根据星号间是否有空格决定截断策略
         if has_space_between_stars:
             # 若两个星号间包含空格，则遇到数字停止
-            end_pattern = re.search(r'\d', after_name)
+            end_pattern = re.search(r"\d", after_name)
             # 取先到的终止点
             end_pos = len(after_name)
             if end_pattern and end_pattern.start() < end_pos:
@@ -630,9 +700,9 @@ class InvoiceExtractor(IInvoiceExtractor):
             # 若两个星号间不含空格，优先使用"空格 + 单字 + 空格"，再考虑"空格 + 数字"
             # 空格 + 单字 + 空格：\s+[\u4e00-\u9fa5]{1}\s
             # 空格 + 数字：\s+\d
-            single_char_pattern = re.search(r'\s+[\u4e00-\u9fa5]{1}\s', after_name)
-            digit_pattern = re.search(r'\s+\d', after_name)
-            
+            single_char_pattern = re.search(r"\s+[\u4e00-\u9fa5]{1}\s", after_name)
+            digit_pattern = re.search(r"\s+\d", after_name)
+
             # 优先使用"空格 + 单字 + 空格"
             if single_char_pattern:
                 end_pos = single_char_pattern.start()
@@ -640,42 +710,42 @@ class InvoiceExtractor(IInvoiceExtractor):
                 end_pos = digit_pattern.start()
             else:
                 end_pos = len(after_name)
-            
+
             # 检查第二个星号
             if second_star and second_star.start() < end_pos:
                 end_pos = second_star.start()
-            
+
             # 应用高优先级截断
             if high_priority_end_pos < end_pos:
                 end_pos = high_priority_end_pos
 
         # 提取项目名称：从第一个星号到终止点
-        initial_result = segment[:first_star_end + 1 + end_pos].strip()
+        initial_result = segment[: first_star_end + 1 + end_pos].strip()
 
         # 清理末尾的残留符号
-        initial_result = initial_result.rstrip(' \t)）').strip()
+        initial_result = initial_result.rstrip(" \t)）").strip()
 
         # 检查括号是否完整，补全单边左括号
         open_brackets = 0
         for char in initial_result:
-            if char in '（(':
+            if char in "（(":
                 open_brackets += 1
-            elif char in '）)':
+            elif char in "）)":
                 open_brackets -= 1
-        
+
         # 补全右括号
         while open_brackets > 0:
             # 检测使用的括号类型
-            if '（' in initial_result:
-                initial_result += '）'
+            if "（" in initial_result:
+                initial_result += "）"
             else:
-                initial_result += ')'
+                initial_result += ")"
             open_brackets -= 1
 
         # 继续向后提取，排除“空格+单字+空格”，排除中英文百分号、带小数点的小数、其他数字
         # 从终止点后开始
         remaining_text = after_name[end_pos:]
-        
+
         # 定义需要排除的模式
         # 1. 空格+单字+空格
         # 2. 中英文百分号：% 或 ％
@@ -683,52 +753,54 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 4. 其他数字：如 123
         # 5. 遇到*星号截断
         # 6. 遇到“合计”的“合”截断
-        
+
         # 提取所有中文字符，排除上述模式
-        additional_chinese = ''
+        additional_chinese = ""
         current_position = 0
-        
+
         while current_position < len(remaining_text):
             # 检查是否遇到*星号
-            star_match = re.search(r'\*', remaining_text[current_position:])
+            star_match = re.search(r"\*", remaining_text[current_position:])
             if star_match:
                 break
-            
+
             # 检查是否遇到“合”（合计）
-            he_match = re.search(r'\s*合', remaining_text[current_position:])
+            he_match = re.search(r"\s*合", remaining_text[current_position:])
             if he_match:
                 break
-            
+
             # 检查是否遇到空格+单字+空格
-            single_char_match = re.search(r'\s+[\u4e00-\u9fa5]{1}\s', remaining_text[current_position:])
+            single_char_match = re.search(
+                r"\s+[\u4e00-\u9fa5]{1}\s", remaining_text[current_position:]
+            )
             if single_char_match:
                 # 跳过这个模式
                 current_position += single_char_match.end()
                 continue
-            
+
             # 检查是否遇到中英文百分号
-            percent_match = re.search(r'[%％]', remaining_text[current_position:])
+            percent_match = re.search(r"[%％]", remaining_text[current_position:])
             if percent_match:
                 # 跳过百分号
                 current_position += percent_match.end()
                 continue
-            
+
             # 检查是否遇到带小数点的小数
-            decimal_match = re.search(r'\d+\.\d+', remaining_text[current_position:])
+            decimal_match = re.search(r"\d+\.\d+", remaining_text[current_position:])
             if decimal_match:
                 # 跳过小数
                 current_position += decimal_match.end()
                 continue
-            
+
             # 检查是否遇到其他数字
-            digit_match = re.search(r'\d+', remaining_text[current_position:])
+            digit_match = re.search(r"\d+", remaining_text[current_position:])
             if digit_match:
                 # 跳过数字
                 current_position += digit_match.end()
                 continue
-            
+
             # 提取中文字符
-            chinese_match = re.search(r'[\u4e00-\u9fa5]+', remaining_text[current_position:])
+            chinese_match = re.search(r"[\u4e00-\u9fa5]+", remaining_text[current_position:])
             if chinese_match:
                 # 拼接中文字符
                 additional_chinese += chinese_match.group()
@@ -736,15 +808,15 @@ class InvoiceExtractor(IInvoiceExtractor):
             else:
                 # 没有更多中文字符，跳出循环
                 break
-        
+
         # 拼接初始结果和额外提取的中文字符
         if additional_chinese:
-            result = f"{initial_result}{additional_chinese}"
+            project_name = f"{initial_result}{additional_chinese}"
         else:
-            result = initial_result
+            project_name = initial_result
 
-        if result and '*' in result and len(result) > 3:
-            return result
+        if project_name and "*" in project_name and len(project_name) > 3:
+            return project_name
         return None
 
     def _extract_from_merged_2a(
@@ -761,7 +833,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         """
         if "2A" not in cid_map:
             return
-        text_2a = cid_map["2A"].replace('\n', ' ').replace('  ', ' ')
+        text_2a = cid_map["2A"].replace("\n", " ").replace("  ", " ")
 
         # 提取项目名称
         if not result["项目名称"]:
@@ -776,7 +848,7 @@ class InvoiceExtractor(IInvoiceExtractor):
             after_heji = heji_match.group(1) if heji_match else ""
             heji_numbers = re.findall(r"[¥￥]?\s*([0-9,]+\.[0-9]{2})", after_heji)
             if len(heji_numbers) >= 2:
-                heji_sorted = sorted(heji_numbers, key=lambda x: float(x.replace(',', '')))
+                heji_sorted = sorted(heji_numbers, key=lambda x: float(x.replace(",", "")))
                 if not result["税额"]:
                     result["税额"] = heji_sorted[0]
                     logger.info(f"从2A合计行提取到税额: {result['税额']}")
@@ -790,13 +862,13 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 兜底：合 计后无数字时，尝试从合 计前提取 ¥金额 和 ¥税额
         if not result["金额"] or not result["税额"]:
             before_heji = ""
-            heji_pos = re.search(r'\s+合\s*计', text_2a)
+            heji_pos = re.search(r"\s+合\s*计", text_2a)
             if heji_pos:
-                before_heji = text_2a[:heji_pos.start()]
+                before_heji = text_2a[: heji_pos.start()]
             # 找 [¥?][数字.数字] 模式的所有值
-            yen_numbers = re.findall(r'[¥￥\?]\s*([0-9,]+\.[0-9]{2})', before_heji)
+            yen_numbers = re.findall(r"[¥￥\?]\s*([0-9,]+\.[0-9]{2})", before_heji)
             if len(yen_numbers) >= 2:
-                yen_sorted = sorted(yen_numbers, key=lambda x: float(x.replace(',', '')))
+                yen_sorted = sorted(yen_numbers, key=lambda x: float(x.replace(",", "")))
                 if not result["税额"]:
                     result["税额"] = yen_sorted[0]
                     logger.info(f"从2A合计前提取到税额: {result['税额']}")
@@ -831,7 +903,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         """
         # 项目名称（从 2A 提取星号格式）
         if "2A" in cid_map and not result["项目名称"]:
-            txt_2a = cid_map["2A"].replace('\n', ' ').replace('  ', ' ')
+            txt_2a = cid_map["2A"].replace("\n", " ").replace("  ", " ")
             pname = self._extract_project_name_star(txt_2a)
             if pname:
                 result["项目名称"] = pname
@@ -892,7 +964,9 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 特征：3B 含大写金额，3C 含"(小写)"，3D 含 ¥金额
         if "3B" in cid_map and not result["价税合计大写"]:
             txt_3b = cid_map["3B"]
-            m = re.search(r"((?:壹|贰|叁|肆|伍|陆|柒|捌|玖|拾|佰|仟|万|亿|零|圆|元|角|分|整)+)", txt_3b)
+            m = re.search(
+                r"((?:壹|贰|叁|肆|伍|陆|柒|捌|玖|拾|佰|仟|万|亿|零|圆|元|角|分|整)+)", txt_3b
+            )
             if m:
                 result["价税合计大写"] = m.group(1)
                 logger.info(f"从3B提取到价税合计大写(策略C): {result['价税合计大写']}")
@@ -914,16 +988,20 @@ class InvoiceExtractor(IInvoiceExtractor):
                     row_text = ""
                     has_xiaoxi = False
                     for col, cell in sorted(cols.items()):
-                        cell_text = cell.get("text", "").replace('\n', ' ').replace('  ', ' ')
+                        cell_text = cell.get("text", "").replace("\n", " ").replace("  ", " ")
                         row_text += " " + cell_text
                         if re.search(r"小\s*写", cell_text):
                             has_xiaoxi = True
                     if has_xiaoxi:
                         row_text_no_space = row_text.replace(" ", "")
-                        m = re.search(r"小\s*写[）)]?[^\d]*([0-9,]+(?:\.[0-9]{2}))", row_text_no_space)
+                        m = re.search(
+                            r"小\s*写[）)]?[^\d]*([0-9,]+(?:\.[0-9]{2}))", row_text_no_space
+                        )
                         if m:
                             result["价税合计"] = m.group(1)
-                            logger.info(f"从价税合计行合并文本提取到价税合计(策略C): {result['价税合计']}")
+                            logger.info(
+                                f"从价税合计行合并文本提取到价税合计(策略C): {result['价税合计']}"
+                            )
                             break
 
     def _extract_total_from_standard(
@@ -948,11 +1026,11 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 遍历所有单元格，寻找含"小写"或大写金额的价税合计行
         for row, cols in sorted(cell_dict.items()):
             for col, cell in sorted(cols.items()):
-                cleaned_text = cell.get("text", "").replace('\n', ' ').replace('  ', ' ')
+                cleaned_text = cell.get("text", "").replace("\n", " ").replace("  ", " ")
                 has_xiaoxi = re.search(r"小\s*写", cleaned_text)
                 has_daxie = re.search(
                     r"(?:壹|贰|叁|肆|伍|陆|柒|捌|玖|拾|佰|仟|万|亿|零|圆|元|角|分|整){2,}",
-                    cleaned_text
+                    cleaned_text,
                 )
                 if not (has_xiaoxi or has_daxie):
                     continue
@@ -964,7 +1042,7 @@ class InvoiceExtractor(IInvoiceExtractor):
                     cleaned_no_space = cleaned_text.replace(" ", "")
                     lowercase_match = re.search(
                         r"(?:小\s*写|[（(]小\s*写[)）])[\s¥￥]*([0-9,]+(?:\.[0-9]{2})?)",
-                        cleaned_no_space
+                        cleaned_no_space,
                     )
                     if lowercase_match:
                         result["价税合计"] = lowercase_match.group(1).strip()
@@ -972,11 +1050,16 @@ class InvoiceExtractor(IInvoiceExtractor):
                     else:
                         # 尝试 "圆整" 后面的金额
                         amount_match = re.search(
-                            r"(?:圆整|元)[^\d]*([¥￥]?\s*[0-9,]+(?:\.[0-9]{2}))",
-                            cleaned_text
+                            r"(?:圆整|元)[^\d]*([¥￥]?\s*[0-9,]+(?:\.[0-9]{2}))", cleaned_text
                         )
                         if amount_match:
-                            val = amount_match.group(1).replace("¥", "").replace("￥", "").replace(" ", "").strip()
+                            val = (
+                                amount_match.group(1)
+                                .replace("¥", "")
+                                .replace("￥", "")
+                                .replace(" ", "")
+                                .strip()
+                            )
                             result["价税合计"] = val
                             logger.info(f"从table_cell提取到价税合计(小写): {result['价税合计']}")
 
@@ -984,7 +1067,7 @@ class InvoiceExtractor(IInvoiceExtractor):
                 if not result["价税合计大写"]:
                     uppercase_match = re.search(
                         r"(壹|贰|叁|肆|伍|陆|柒|捌|玖|拾|佰|仟|万|亿|零|圆|元|角|分|整)+",
-                        cleaned_text
+                        cleaned_text,
                     )
                     if uppercase_match:
                         result["价税合计大写"] = uppercase_match.group(0)
@@ -1010,7 +1093,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         # 方式1：遍历所有单元格找"备注"关键字
         for row, cols in sorted(cell_dict.items()):
             for col, cell in sorted(cols.items()):
-                cleaned_text = cell.get("text", "").replace('\n', ' ').replace('  ', ' ')
+                cleaned_text = cell.get("text", "").replace("\n", " ").replace("  ", " ")
                 if not re.search(r"备.*注", cleaned_text):
                     continue
                 remark_match = re.search(r"(?:备\s*注)[:：]?\s*(.+?)(?=$)", cleaned_text)
@@ -1037,7 +1120,7 @@ class InvoiceExtractor(IInvoiceExtractor):
         5. 旧格式兜底：发票代码/开票日期从 text_combine 提取
         """
         # 过滤出表格单元格
-        table_cells = [block for block in text_blocks if block.get('type') == 'table_cell']
+        table_cells = [block for block in text_blocks if block.get("type") == "table_cell"]
 
         # 按行和列组织单元格
         cell_dict: Dict[int, Dict[int, Dict[str, Any]]] = {}
@@ -1098,7 +1181,9 @@ class InvoiceExtractor(IInvoiceExtractor):
                         day = texts[idx + 2]
                         if re.fullmatch(r"\d{1,2}", month) and re.fullmatch(r"\d{1,2}", day):
                             result["开票日期"] = f"{t}年{month.zfill(2)}月{day.zfill(2)}日"
-                            logger.info(f"从text_combine拼接到开票日期(旧格式): {result['开票日期']}")
+                            logger.info(
+                                f"从text_combine拼接到开票日期(旧格式): {result['开票日期']}"
+                            )
                             break
 
     def extract_key_fields(

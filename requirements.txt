@@ -1,6 +1,16 @@
-# 项目依赖
-pymupdf==1.26.7
-pandas==2.2.0
-openpyxl==3.1.2
-pydantic-settings==2.1.0
-python-dotenv==1.0.0
+# 票智汇 - 核心依赖清单
+# 使用方法：pip install -r requirements.txt
+
+# PDF 处理
+PyMuPDF>=1.24.0
+
+# 数据处理和 Excel 导出
+pandas>=2.0.0
+openpyxl>=3.1.0
+
+# 二维码识别
+pyzbar>=0.1.9
+Pillow>=10.0.0
+
+# 配置管理（轻量级，不引入 asyncio）
+python-dotenv>=1.0.0

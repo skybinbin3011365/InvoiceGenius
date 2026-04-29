@@ -117,19 +117,6 @@ def extract_numbers(text: str) -> List[str]:
     return numbers
 
 
-def extract_amount(text: str) -> Optional[float]:
-    """从文本中提取金额"""
-    numbers = extract_numbers(text)
-    if numbers:
-        try:
-            # 通常金额是最大的数字
-            amounts = [float(num) for num in numbers]
-            return max(amounts)
-        except ValueError:
-            return None
-    return None
-
-
 def load_json(file_path: str) -> Optional[Dict[str, Any]]:
     """加载JSON文件"""
     try:

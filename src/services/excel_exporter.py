@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -219,16 +220,23 @@ class ExcelExporter:
         # 动态单元格列（使用cell_id格式如1A, 1B等，按行号+列号排序）
 
         def sort_cell_id(key):
-            """将cell_id格式（如1A, 2B, 10C）转换为可排序的数字"""
-            if len(key) >= 2 and key[:-1].isdigit() and key[-1].isalpha():
-                row_num = int(key[:-1])
-                col_letter = key[-1]
-                col_num = ord(col_letter) - ord('A')
+            """将 cell_id（如 1A, 2B, 10AA）转换为可排序的 (row, col) 元组。
+            支持单字母列（A-Z）和多字母列（AA, AB, ...）。
+            """
+            m = re.fullmatch(r"(\d+)([A-Za-z]+)", key)
+            if m:
+                row_num = int(m.group(1))
+                col_str = m.group(2).upper()
+                # 将列字母转为 0-based 数字（类 Excel 列号）
+                col_num = 0
+                for ch in col_str:
+                    col_num = col_num * 26 + (ord(ch) - ord('A') + 1)
+                col_num -= 1  # 转为 0-based
                 return (row_num, col_num)
             return (0, 0)
 
         dynamic = sorted(
-            [k for k in all_keys if len(k) >= 2 and k[:-1].isdigit() and k[-1].isalpha()],
+            [k for k in all_keys if re.fullmatch(r"\d+[A-Za-z]+", k)],
             key=sort_cell_id
         )
         # 确保所有行都包含所有动态单元格列
@@ -284,7 +292,8 @@ class ExcelExporter:
         output_file: str = "invoice_results.xlsx",
     ) -> str:
         """兼容旧接口：导出发票结果到 Excel。"""
-        return self._export_excel(results, os.path.join(self.output_dir, output_file))
+        out_dir = self.output_dir or os.getcwd()
+        return self._export_excel(results, os.path.join(out_dir, output_file))
 
     def export_table_cells(
         self,

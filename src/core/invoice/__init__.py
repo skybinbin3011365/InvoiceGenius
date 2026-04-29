@@ -1,3 +1,8 @@
-from .extractor import InvoiceExtractor
+"""
+发票提取模块
+"""
 
-__all__ = ["InvoiceExtractor"]
+from .extractor import InvoiceExtractor
+from .railway_ticket_extractor import RailwayTicketExtractor
+
+__all__ = ['InvoiceExtractor', 'RailwayTicketExtractor']

@@ -1,54 +1,154 @@
-[tool.poetry]
-name = "票智汇"
-version = "1.0.0"
-description = "基于PyMuPDF的发票OCR识别系统"
-authors = ["Your Name <your.email@example.com>"]
-readme = "README.md"
-license = "MIT"
-packages = [{include = "src"}]
-
-[tool.poetry.dependencies]
-python = "^3.10"
-pymupdf = "1.26.7"
-pandas = "2.2.0"
-openpyxl = "3.1.2"
-pydantic-settings = "2.1.0"
-python-dotenv = "1.0.0"
-
-[tool.poetry.group.dev.dependencies]
-pytest = "^7.4.0"
-pytest-cov = "^4.1.0"
-black = "^23.0.0"
-ruff = "^0.1.0"
-mypy = "^1.0.0"
-
 [build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
 
+[project]
+name = "invoice-genius"
+version = "1.1.0"
+description = "票智汇 - 智能发票 OCR 识别系统"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+authors = [
+    {name = "SkyBinbin", email = "3011365@qq.com"}
+]
+keywords = [
+    "invoice",
+    "ocr",
+    "pdf",
+    "excel",
+    "railway-ticket"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Accounting",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+# 核心依赖（最小必要依赖）
+dependencies = [
+    # PDF 处理
+    "PyMuPDF>=1.24.0",
+    
+    # 数据处理和 Excel 导出
+    "pandas>=2.0.0",
+    "openpyxl>=3.1.0",
+    
+    # 配置管理（轻量级，不引入 asyncio）
+    "python-dotenv>=1.0.0",
+    
+    # 二维码识别
+    "pyzbar>=0.1.9",
+    "Pillow>=10.0.0",
+]
+
+# 可选依赖
+[project.optional-dependencies]
+# 开发依赖
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+]
+
+# 打包依赖
+build = [
+    "pyinstaller>=6.0.0",
+]
+
+# 完整依赖（所有依赖）
+all = [
+    "invoice-genius[dev,build]",
+]
+
+# 项目入口点
+[project.scripts]
+invoice-genius = "src.presentation.gui:main"
+
+# 项目 URL
+[project.urls]
+Homepage = "https://gitee.com/skybinbin/invoice-genius"
+Repository = "https://gitee.com/skybinbin/invoice-genius.git"
+Issues = "https://gitee.com/skybinbin/invoice-genius/issues"
+
+# 工具配置
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+# Black 代码格式化配置
 [tool.black]
-line-length = 88
+line-length = 100
 target-version = ['py312']
 include = '\.pyi?$'
-exclude = '''
-(venv|env|build|dist|__pycache__|\.git|\.tox|\.venv|
-.*\.egg-info|fapiao|Fapiao|debug|outputs|cache)
+extend-exclude = '''
+# 排除以下目录
+/(
+    \.git
+    | \.venv
+    | \.eggs
+    | \.tox
+    | build
+    | dist
+)/
 '''
 
+# Ruff 代码检查配置
 [tool.ruff]
-select = ["E", "F", "W"]
-line-length = 88
-exclude = ["venv", "env", "build", "dist", "__pycache__", ".git", ".tox", ".venv", "*.egg-info", "fapiao", "Fapiao", "debug", "outputs", "cache"]
+line-length = 100
+target-version = "py312"
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",  # line too long (black 会处理)
+    "B008",  # do not perform function calls in argument defaults
+    "B904",  # raise without from inside except
+]
 
+# Mypy 类型检查配置
 [tool.mypy]
 python_version = "3.12"
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
 check_untyped_defs = true
-disallow_untyped_decorators = true
 no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
-warn_return_any = true
-warn_unreachable = true
-exclude = ["venv", "env", "build", "dist", "__pycache__", ".git", ".tox", ".venv", "*.egg-info", "fapiao", "Fapiao", "debug", "outputs", "cache"]
+
+# 排除虚拟环境和构建目录
+exclude = [
+    "\\.venv/",
+    "build/",
+    "dist/",
+]
+
+# Pytest 测试配置
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+addopts = "-v --cov=src --cov-report=html"
+
+# PyInstaller 打包配置（仅供参考，实际使用 spec 文件）
+[tool.pyinstaller]
+# 这些配置仅供参考，实际打包使用 InvoiceGenius.spec 文件
+# 主要配置项：
+# - name: 应用名称
+# - script: 入口脚本
+# - hiddenimports: 隐藏的导入
+# - exclude_modules: 排除的模块

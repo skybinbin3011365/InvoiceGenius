@@ -1,58 +1,93 @@
-"""配置管理模块"""
+"""配置管理模块
+
+使用 python-dotenv 加载 .env 文件，无需 pydantic-settings 依赖。
+pydantic-settings 会引入 asyncio，在 PyInstaller onefile 模式下导致
+asyncio.windows_events 初始化失败，因此改用轻量级实现。
+"""
 
 import logging
+import os
+from importlib.metadata import version as _pkg_version, PackageNotFoundError
 from typing import Optional, Dict, Any
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
+# 加载 .env 文件（如果存在）
+load_dotenv()
 
-class Settings(BaseSettings):
-    """配置类"""
+# 统一版本号来源：读取 pyproject.toml 中声明的包版本，避免双处维护
+try:
+    _APP_VERSION = _pkg_version("invoice-genius")
+except PackageNotFoundError:
+    _APP_VERSION = "1.0.0"
 
-    model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", case_sensitive=False
-    )
 
-    # 应用配置
-    app_name: str = "票智汇"
-    app_version: str = "1.0.0"
+class Settings:
+    """轻量级配置类，从环境变量和 .env 文件读取配置"""
 
-    # PDF处理配置
-    pdf_extraction_timeout: int = 30  # 秒
-    pdf_max_pages: int = 10  # 最大处理页数
+    # 默认配置值
+    _DEFAULTS: Dict[str, Any] = {
+        "app_name": "票智汇",
+        "app_version": _APP_VERSION,
+        "pdf_extraction_timeout": 30,
+        "pdf_max_pages": 10,
+        "coordinate_threshold": 2,
+        "parallel_enabled": False,
+        "parallel_max_workers": 1,
+        "cache_enabled": True,
+        "cache_dir": "cache",
+        "cache_max_size": 100,
+        "cache_expire_days": 7,
+        "output_dir": "outputs",
+        "output_format": "excel",
+        "log_level": "INFO",
+        "log_file": None,
+        "extract_invoice_code": True,
+        "extract_invoice_number": True,
+        "extract_invoice_date": True,
+        "extract_buyer_info": True,
+        "extract_seller_info": True,
+        "extract_items": True,
+        "extract_amount": True,
+        "extract_tax": True,
+    }
 
-    # 坐标优化配置
-    coordinate_threshold: int = 2  # 坐标阈值
+    # 布尔类型的环境变量映射（"true"/"1"/"yes" 视为 True）
+    _BOOL_KEYS = {
+        "parallel_enabled", "cache_enabled",
+        "extract_invoice_code", "extract_invoice_number", "extract_invoice_date",
+        "extract_buyer_info", "extract_seller_info", "extract_items",
+        "extract_amount", "extract_tax",
+    }
 
-    # 并行处理配置
-    parallel_enabled: bool = True
-    parallel_max_workers: Optional[int] = 1  # 暂时限定为1
+    # 整数类型的环境变量映射
+    _INT_KEYS = {
+        "pdf_extraction_timeout", "pdf_max_pages", "coordinate_threshold",
+        "parallel_max_workers", "cache_max_size", "cache_expire_days",
+    }
 
-    # 缓存配置
-    cache_enabled: bool = True
-    cache_dir: str = "cache"  # 默认值，实际使用时会替换为系统temp目录
-    cache_max_size: int = 100  # MB
-    cache_expire_days: int = 7  # 天
+    def __init__(self):
+        # 从默认值初始化，再用环境变量覆盖
+        for key, default_val in self._DEFAULTS.items():
+            env_val = os.environ.get(key.upper())
+            if env_val is not None:
+                setattr(self, key, self._cast(key, env_val))
+            else:
+                setattr(self, key, default_val)
 
-    # 输出配置
-    output_dir: str = "outputs"
-    output_format: str = "excel"  # excel, csv, json
-
-    # 日志配置
-    log_level: str = "INFO"
-    log_file: Optional[str] = None
-
-    # 提取配置
-    extract_invoice_code: bool = True
-    extract_invoice_number: bool = True
-    extract_invoice_date: bool = True
-    extract_buyer_info: bool = True
-    extract_seller_info: bool = True
-    extract_items: bool = True
-    extract_amount: bool = True
-    extract_tax: bool = True
+    @classmethod
+    def _cast(cls, key: str, value: str) -> Any:
+        """将环境变量字符串转换为正确的类型"""
+        if key in cls._BOOL_KEYS:
+            return value.lower() in ("true", "1", "yes")
+        if key in cls._INT_KEYS:
+            try:
+                return int(value)
+            except ValueError:
+                return cls._DEFAULTS.get(key, 0)
+        return value
 
 
 # 创建全局配置实例
@@ -76,11 +111,9 @@ class SettingsManager:
         Returns:
             配置值
         """
-        # 先从自定义配置中获取
         if key in self._custom_settings:
             return self._custom_settings[key]
 
-        # 从设置对象中获取
         try:
             return getattr(self._settings, key)
         except AttributeError:

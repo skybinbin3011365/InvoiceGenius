@@ -27,6 +27,7 @@ class CacheManager(ICacheManager):
         # 如果没有指定缓存目录，使用系统temp目录
         if cache_dir is None:
             import tempfile
+
             cache_dir = os.path.join(tempfile.gettempdir(), "票智汇_cache")
 
         self.cache_dir = cache_dir or settings_manager.get("cache_dir", "cache")
@@ -38,11 +39,17 @@ class CacheManager(ICacheManager):
         # 确保缓存目录存在
         self._ensure_cache_dir()
 
-        # 清理过期缓存
-        self._clean_expired_cache()
+        # 清理过期缓存（非致命操作，失败不影响正常使用）
+        try:
+            self._clean_expired_cache()
+        except Exception as e:
+            logger.warning(f"初始化时清理过期缓存失败，已跳过: {e}")
 
-        # 检查缓存大小
-        self._check_cache_size()
+        # 检查缓存大小（非致命操作，失败不影响正常使用）
+        try:
+            self._check_cache_size()
+        except Exception as e:
+            logger.warning(f"初始化时检查缓存大小失败，已跳过: {e}")
 
     def _ensure_cache_dir(self) -> None:
         """确保缓存目录存在"""
@@ -134,7 +141,7 @@ class CacheManager(ICacheManager):
                 with open(cache_path, "w", encoding="utf-8") as f:
                     json.dump(value, f, ensure_ascii=False, indent=2)
                 logger.info(f"缓存数据: {key}")
-                
+
                 # 检查缓存大小（已在锁内，直接调用内部逻辑）
                 self._check_cache_size_locked()
                 return True
@@ -268,5 +275,6 @@ class CacheManager(ICacheManager):
 
 # 创建缓存管理器实例，使用系统temp目录
 import tempfile
+
 cache_dir = os.path.join(tempfile.gettempdir(), "票智汇_cache")
 cache_manager = CacheManager(cache_dir=cache_dir)

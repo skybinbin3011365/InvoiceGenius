@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 from src.services.excel_exporter import ExcelExporter
 from src.utils import ensure_directory, get_file_list, cache_manager
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # 获取logger，不在模块级别调用basicConfig
 logger = logging.getLogger(__name__)
@@ -61,18 +61,16 @@ class InvoiceOCRApp:
         toolbar = tk.Frame(self._root, relief=tk.RAISED, bd=1, bg="#f0f0f0")
         toolbar.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(4, 0))
 
-        tk.Button(
-            toolbar, text="📁 选择文件", width=12, command=self._select_files
-        ).pack(side=tk.LEFT, padx=4, pady=4)
+        tk.Button(toolbar, text="📁 选择文件", width=12, command=self._select_files).pack(
+            side=tk.LEFT, padx=4, pady=4
+        )
 
-        tk.Button(
-            toolbar, text="📂 选择目录", width=12, command=self._select_directory
-        ).pack(side=tk.LEFT, padx=4, pady=4)
+        tk.Button(toolbar, text="📂 选择目录", width=12, command=self._select_directory).pack(
+            side=tk.LEFT, padx=4, pady=4
+        )
 
         # 输出格式
-        tk.Label(toolbar, text="输出格式:", bg="#f0f0f0").pack(
-            side=tk.LEFT, padx=(16, 2), pady=4
-        )
+        tk.Label(toolbar, text="输出格式:", bg="#f0f0f0").pack(side=tk.LEFT, padx=(16, 2), pady=4)
         self._output_format = tk.StringVar(value="excel")
         ttk.Combobox(
             toolbar,
@@ -109,9 +107,7 @@ class InvoiceOCRApp:
         left_frame = tk.LabelFrame(main_pane, text="待处理文件", width=360)
         main_pane.add(left_frame)
 
-        self._file_listbox = tk.Listbox(
-            left_frame, selectmode=tk.EXTENDED, font=("Consolas", 9)
-        )
+        self._file_listbox = tk.Listbox(left_frame, selectmode=tk.EXTENDED, font=("Consolas", 9))
         left_scrollbar = tk.Scrollbar(
             left_frame, orient=tk.VERTICAL, command=self._file_listbox.yview
         )
@@ -129,7 +125,7 @@ class InvoiceOCRApp:
         self._log_text = scrolledtext.ScrolledText(
             right_frame, font=("Consolas", 9), state=tk.DISABLED, wrap=tk.WORD
         )
-        
+
         # 添加文本标签样式
         self._log_text.tag_config("time", background="#E0E0E0", foreground="#333333")
         self._log_text.tag_config("success", foreground="#006600", font=("Consolas", 9, "bold"))
@@ -137,7 +133,7 @@ class InvoiceOCRApp:
         self._log_text.tag_config("error", foreground="#CC0000", font=("Consolas", 9, "bold"))
         self._log_text.tag_config("warning", foreground="#CC6600", font=("Consolas", 9, "bold"))
         self._log_text.tag_config("normal", foreground="#000000")
-        
+
         self._log_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         # ---- 底部状态栏 ----
@@ -164,11 +160,13 @@ class InvoiceOCRApp:
 
                 # 初始化坐标优化器
                 from src.utils.coordinate_optimizer import CoordinateOptimizer
+
                 coordinate_optimizer = CoordinateOptimizer(threshold=2)
 
                 # 初始化 PDF 提取器
                 self._log("🔄 正在初始化 PDF 提取器...")
                 from src.core.pdf import PDFExtractor
+
                 self._pdf_extractor = PDFExtractor(
                     coordinate_optimizer=coordinate_optimizer,
                     cache_manager=cache_manager,
@@ -177,12 +175,14 @@ class InvoiceOCRApp:
                 # 初始化发票信息提取器
                 self._log("🔄 正在初始化发票信息提取器...")
                 from src.core.invoice import InvoiceExtractor
+
                 self._invoice_extractor = InvoiceExtractor()
 
                 # 注册到依赖注入容器（供其他模块使用）
                 from src.core.interfaces.pdf_extractor import IPDFExtractor
                 from src.core.interfaces.invoice_extractor import IInvoiceExtractor
                 from src.core.di.container import container
+
                 container.register(IPDFExtractor, self._pdf_extractor)
                 container.register(IInvoiceExtractor, self._invoice_extractor)
 
@@ -246,9 +246,7 @@ class InvoiceOCRApp:
             ("PDF文件", "*.pdf"),
             ("所有文件", "*.*"),
         ]
-        paths = filedialog.askopenfilenames(
-            title="选择PDF发票文件", filetypes=filetypes
-        )
+        paths = filedialog.askopenfilenames(title="选择PDF发票文件", filetypes=filetypes)
         if paths:
             # 先清空列表，再添加新文件
             self._clear_files()
@@ -321,8 +319,9 @@ class InvoiceOCRApp:
         Returns:
             包含文本块处理结果的字典
         """
-        text_blocks, original_table_cell_count, filtered_table_cell_count, retry_count = \
+        text_blocks, original_table_cell_count, filtered_table_cell_count, retry_count = (
             self._pdf_extractor.extract_text_blocks(file_path)
+        )
 
         # 计算各类型文本块数量
         table_cell_count = filtered_table_cell_count  # 使用过滤后的数量
@@ -330,10 +329,7 @@ class InvoiceOCRApp:
         text_count = len([b for b in text_blocks if b.get("type") == "text"])
 
         # 只保留保留 text_combine 和 table_cell 类型（过滤 "text" 兜底类型）
-        text_blocks = [
-            b for b in text_blocks
-            if b.get("type") in ("text_combine", "table_cell")
-        ]
+        text_blocks = [b for b in text_blocks if b.get("type") in ("text_combine", "table_cell")]
 
         # 分离
         table_cells_raw = [b for b in text_blocks if b.get("type") == "table_cell"]
@@ -356,12 +352,10 @@ class InvoiceOCRApp:
             "table_cell_count": table_cell_count,
             "text_combine_count": text_combine_count,
             "text_count": text_count,
-            "retry_count": retry_count
+            "retry_count": retry_count,
         }
 
-    def _process_single_file(
-        self, file_path: str, file_index: int
-    ) -> Dict[str, Any]:
+    def _process_single_file(self, file_path: str, file_index: int) -> Dict[str, Any]:
         """处理单个 PDF 文件，返回结构化结果字典。
 
         该方法在工作线程中调用，**只做计算，不写任何共享文件**。
@@ -402,8 +396,13 @@ class InvoiceOCRApp:
                 for c in sorted_cells
             )
 
-            key_fields = self._invoice_extractor.extract_key_fields_from_blocks(full_text_blocks)
-            invoice_type = self._invoice_extractor.extract_invoice_type_from_blocks(full_text_blocks)
+            # 传递 PDF 路径用于二维码识别
+            key_fields = self._invoice_extractor.extract_key_fields_from_blocks(
+                full_text_blocks, pdf_path=file_path
+            )
+            invoice_type = self._invoice_extractor.extract_invoice_type_from_blocks(
+                full_text_blocks
+            )
 
             result_row: Dict[str, Any] = {
                 "文件名": file_name,
@@ -533,9 +532,9 @@ class InvoiceOCRApp:
 
         return raw_results
 
-    def _finalize_processing(self, raw_results: List[Dict[str, Any]], 
-                           file_paths: List[str], 
-                           output_format: str) -> None:
+    def _finalize_processing(
+        self, raw_results: List[Dict[str, Any]], file_paths: List[str], output_format: str
+    ) -> None:
         """完成处理并导出结果"""
         # 按原始顺序排序（保证输出与输入文件列表顺序完全一致）
         raw_results.sort(key=lambda r: r["file_index"])
@@ -584,15 +583,16 @@ class InvoiceOCRApp:
         列字母转整数规则与 Excel 列名相同（A=0, B=1, ..., Z=25, AA=26 ...）。
         """
         import re as _re
+
         m = _re.fullmatch(r"(\d+)([A-Z]+)", cell_id)
         if not m:
             return None
-        row = int(m.group(1)) - 1          # 转为 0-based
+        row = int(m.group(1)) - 1  # 转为 0-based
         col_str = m.group(2)
         col = 0
         for ch in col_str:
             col = col * 26 + (ord(ch) - ord("A") + 1)
-        col -= 1                            # 转为 0-based
+        col -= 1  # 转为 0-based
         return row, col
 
     @staticmethod
@@ -609,14 +609,10 @@ class InvoiceOCRApp:
         return f"{row_number}{col_letter}"
 
     def _on_progress(self, current: int, total: int, file_name: str) -> None:
-        """线程安全地更新进度"""
-        def update_ui():
-            self._progress["value"] = current
-            self._set_status(f"处理中 {current}/{total}: {file_name}")
-            self._log(f"  [{current}/{total}] {file_name} ✓")
-        
-        # 确保在主线程中更新UI
-        self._root.after(0, update_ui)
+        """在主线程中直接更新进度（调用方已通过 after(0,...) 保证在主线程，无需再次调度）"""
+        self._progress["value"] = current
+        self._set_status(f"处理中 {current}/{total}: {file_name}")
+        self._log(f"  [{current}/{total}] {file_name} ✓")
 
     def _open_result(self) -> None:
         """打开识别结果文件"""
@@ -669,15 +665,15 @@ class InvoiceOCRApp:
     def _log(self, message: str, level: str = "info") -> None:
         """线程安全地向日志区追加消息"""
         ts = datetime.datetime.now().strftime("%H:%M:%S")
-        
+
         def _append():
             self._log_text.config(state=tk.NORMAL)
-            
+
             # 插入时间戳（带底色）
             self._log_text.insert(tk.END, "[", "time")
             self._log_text.insert(tk.END, ts, "time")
             self._log_text.insert(tk.END, "] ", "time")
-            
+
             # 根据消息内容设置不同的样式
             if "✅ 处理完成！" in message or "成功:" in message:
                 # 处理完成消息
@@ -694,7 +690,7 @@ class InvoiceOCRApp:
             else:
                 # 普通消息
                 self._log_text.insert(tk.END, message, "normal")
-            
+
             self._log_text.insert(tk.END, "\n")
             self._log_text.see(tk.END)
             self._log_text.config(state=tk.DISABLED)
@@ -702,8 +698,8 @@ class InvoiceOCRApp:
         # 如果在主线程则直接执行，否则通过 after 调度
         try:
             self._root.after(0, _append)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"日志UI调度失败: {e}")
 
         if level == "error":
             logger.error(message)
@@ -724,7 +720,19 @@ class InvoiceOCRApp:
 
 def main():
     """启动 GUI 应用程序入口"""
+    import sys
+    
+    # 设置异常处理器，捕获所有未处理的异常
+    def excepthook(exctype, value, traceback):
+        logger.error(f"未处理的异常：{exctype.__name__}: {value}", exc_info=(exctype, value, traceback))
+    sys.excepthook = excepthook
+    
+    # 创建 Tk 实例
     root = tk.Tk()
+    
+    # 设置窗口标题
+    root.title(f"发票 OCR 识别系统 v{__version__}")
+    
     app = InvoiceOCRApp(root)  # noqa: F841 - 需要保持引用避免垃圾回收
     root.mainloop()
 

@@ -5,3 +5,4 @@ pytest-cov>=4.1.0
 black>=23.0.0
 ruff>=0.1.0
 mypy>=1.0.0
+Pillow>=10.0.0  # build_app.py 打包时用于图标处理
